@@ -90,7 +90,6 @@ import { useAuth } from "@/lib/auth-context";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
-import { OrderActions } from "@/components/order-actions";
 import { useI18n } from "@/lib/i18n";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -2479,58 +2478,6 @@ function ManageSchools() {
     onError: (e: Error) => toast.error(e.message),
   });
 
-  const updatePackageStatus = useMutation({
-    mutationFn: async ({
-      schoolId,
-      packageName,
-      newStatus,
-      directOrderId,
-    }: {
-      schoolId: string;
-      packageName: string;
-      newStatus: string;
-      directOrderId?: string;
-    }) => {
-      if (directOrderId) {
-        const { error: directErr } = await (supabase as any)
-          .from("orders")
-          .update({ order_status: newStatus })
-          .eq("id", directOrderId);
-        if (directErr) throw new Error(directErr.message);
-      }
-
-      if (schoolId && schoolId !== "__orphan_school__") {
-        const { data: school, error: fetchErr } = await (supabase as any)
-          .from("schools")
-          .select("package_statuses")
-          .eq("id", schoolId)
-          .maybeSingle();
-        if (fetchErr) throw new Error(fetchErr.message);
-
-        if (school) {
-          const currentStatuses = school.package_statuses || {};
-          const updatedStatuses = {
-            ...currentStatuses,
-            [packageName]: newStatus,
-            global_status: newStatus,
-          };
-
-          const { error } = await (supabase as any)
-            .from("schools")
-            .update({ package_statuses: updatedStatuses })
-            .eq("id", schoolId);
-          if (error) throw new Error(error.message);
-        }
-      }
-    },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["orders"] });
-      qc.invalidateQueries({ queryKey: ["aggregated_orders"] });
-      toast.success("Paket durumu güncellendi");
-    },
-    onError: (e: Error) => toast.error(e.message),
-  });
-
   // Hard deletes and destructive order wipes are disabled to protect all historical data
   const deleteSchool = useMutation({
     mutationFn: async (_schoolId: string) => {
@@ -2606,11 +2553,6 @@ function ManageSchools() {
     "bg-white/5 border-white/10 text-white rounded-xl focus-visible:ring-1 focus-visible:ring-[#A67C52] focus-visible:border-[#A67C52] transition-all placeholder:text-white/30";
 
   // Independent state per section (collapsed by default, persisted in localStorage)
-  const [isRecentOrdersOpen, setIsRecentOrdersOpen] = usePersistedSectionOpen("recent_orders");
-  const [recentSearch, setRecentSearch] = useState("");
-  const [recentCityFilter, setRecentCityFilter] = useState("all");
-  const [recentSort, setRecentSort] = useState<SectionSortOption>("orders_desc");
-
   const [isPrintCodesOpen, setIsPrintCodesOpen] = usePersistedSectionOpen("print_codes");
   const [printSearch, setPrintSearch] = useState("");
   const [printCityFilter, setPrintCityFilter] = useState("all");
@@ -2676,37 +2618,6 @@ function ManageSchools() {
     }, {});
   }, [orders, schoolCityMap]);
 
-  const hierarchicalOrders = useMemo(() => {
-    const schoolGroups = new Map();
-    orders.forEach((order: any) => {
-      if (!schoolGroups.has(order.school_id)) {
-        schoolGroups.set(order.school_id, {
-          school_id: order.school_id,
-          school_name: order.school_name,
-          city: schoolCityMap.get(String(order.school_id)) || "",
-          total_orders: 0,
-          latest_date: order.created_at,
-          packages: [],
-        });
-      }
-
-      const school = schoolGroups.get(order.school_id);
-      school.total_orders += Number(order.quantity) || 0;
-      const orderTs = new Date(order.created_at || 0).getTime() || 0;
-      const latestTs = new Date(school.latest_date || 0).getTime() || 0;
-      if (orderTs > latestTs) {
-        school.latest_date = order.created_at;
-      }
-
-      school.packages.push({
-        ...order,
-        class_breakdown: buildClassBreakdown(order.students || [], String(order.selection_key)),
-      });
-    });
-
-    return Array.from(schoolGroups.values());
-  }, [orders, schoolCityMap]);
-
   const sortSchoolEntries = <T,>(
     list: T[],
     sortOption: SectionSortOption,
@@ -2731,40 +2642,6 @@ function ManageSchools() {
       return nameA.localeCompare(nameB, "tr");
     });
   };
-
-  const filteredRecentOrders = useMemo(() => {
-    const q = recentSearch.trim().toLocaleLowerCase("tr");
-    const filtered = hierarchicalOrders.filter((school: any) => {
-      const isArchived = archivedSchoolIds.has(String(school.school_id || ""));
-      if (schoolsArchiveTab === "archived" ? !isArchived : isArchived) {
-        return false;
-      }
-      const nameMatch =
-        !q ||
-        String(school.school_name || "")
-          .toLocaleLowerCase("tr")
-          .includes(q);
-      const cityMatch =
-        recentCityFilter === "all" ||
-        String(school.city || "").toLocaleLowerCase("tr") ===
-          recentCityFilter.toLocaleLowerCase("tr");
-      return nameMatch && cityMatch;
-    });
-
-    return sortSchoolEntries(
-      filtered,
-      recentSort,
-      (s: any) => String(s.school_name || ""),
-      (s: any) => Number(s.total_orders) || 0,
-    );
-  }, [
-    hierarchicalOrders,
-    archivedSchoolIds,
-    schoolsArchiveTab,
-    recentSearch,
-    recentCityFilter,
-    recentSort,
-  ]);
 
   const filteredPrintCodeSchools = useMemo(() => {
     const q = printSearch.trim().toLocaleLowerCase("tr");
@@ -3042,255 +2919,6 @@ function ManageSchools() {
           </motion.div>
         ))}
       </div>
-
-      {/* Recent orders */}
-      <motion.div
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.3 }}
-        className="overflow-hidden rounded-2xl border border-white/10 bg-[#131316] shadow-xl"
-      >
-        <div
-          onClick={() => setIsRecentOrdersOpen((prev) => !prev)}
-          className={`px-6 py-5 bg-white/5 cursor-pointer select-none hover:bg-white/[0.07] transition-colors space-y-3 ${
-            isRecentOrdersOpen ? "border-b border-white/5" : ""
-          }`}
-        >
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <div className="flex items-center gap-2.5">
-                <h2 className="font-semibold text-lg text-white">Son Siparişler</h2>
-                <Badge className="border-white/10 bg-black/40 text-white/70 hover:bg-black/40 text-xs">
-                  {filteredRecentOrders.length} okul
-                </Badge>
-                {schoolsArchiveTab === "archived" && (
-                  <Badge className="border-amber-500/30 bg-amber-500/15 text-amber-300 hover:bg-amber-500/20 text-[11px]">
-                    Arşivlenenler
-                  </Badge>
-                )}
-              </div>
-              <p className="text-xs text-white/50">
-                {schoolsArchiveTab === "archived"
-                  ? "Arşivlenmiş okullara ait sipariş kayıtları."
-                  : "Son gelen paket siparişleri."}
-              </p>
-            </div>
-            <div className="flex items-center gap-3">
-              <Badge className="border-transparent bg-[#A67C52]/20 text-[#A67C52] hover:bg-[#A67C52]/30 px-3 py-1">
-                {
-                  orders.filter((o: any) => {
-                    const isArch = archivedSchoolIds.has(String(o.school_id || ""));
-                    return (
-                      o.order_status === "Hazırlanıyor" &&
-                      (schoolsArchiveTab === "archived" ? isArch : !isArch)
-                    );
-                  }).length
-                }{" "}
-                Hazırlanıyor
-              </Badge>
-              <button
-                type="button"
-                aria-label={isRecentOrdersOpen ? "Bölümü daralt" : "Bölümü genişlet"}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setIsRecentOrdersOpen((prev) => !prev);
-                }}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-[#131316] text-[#A67C52] hover:bg-[#A67C52]/15 hover:border-[#A67C52]/40 transition-colors cursor-pointer"
-              >
-                <ChevronDown
-                  className={`h-4 w-4 transition-transform duration-200 ${
-                    isRecentOrdersOpen ? "rotate-180" : ""
-                  }`}
-                />
-              </button>
-            </div>
-          </div>
-
-          {isRecentOrdersOpen && (
-            <SectionHeaderToolbar
-              search={recentSearch}
-              onSearchChange={setRecentSearch}
-              cityFilter={recentCityFilter}
-              onCityFilterChange={setRecentCityFilter}
-              cities={uniqueCities}
-              sort={recentSort}
-              onSortChange={setRecentSort}
-            />
-          )}
-        </div>
-
-        {isRecentOrdersOpen && (
-          <div className="p-2 md:p-4">
-            {hierarchicalOrders.length === 0 ? (
-              <div className="text-center text-white/40 py-8">Sipariş bulunamadı.</div>
-            ) : filteredRecentOrders.length === 0 ? (
-              <div className="text-center text-white/40 py-8">
-                {schoolsArchiveTab === "archived"
-                  ? "Arşivlenmiş okullara ait sipariş bulunamadı."
-                  : "Filtrelere uygun okul siparişi bulunamadı."}
-              </div>
-            ) : (
-              <Accordion type="multiple" className="space-y-4">
-                {filteredRecentOrders.map((school: any, idx: number) => (
-                  <AccordionItem
-                    key={school.school_id}
-                    value={school.school_id}
-                    className="border border-white/10 bg-black/40 rounded-xl overflow-hidden"
-                  >
-                    <AccordionTrigger className="px-6 py-4 hover:bg-white/5 transition-colors [&[data-state=open]]:bg-white/5 hover:no-underline">
-                      <div className="flex items-center justify-between w-full pr-3 gap-4 text-left">
-                        <div className="flex items-center gap-4">
-                          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 font-bold text-white/70 shrink-0">
-                            {idx + 1}
-                          </div>
-                          <div>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <h3 className="font-semibold text-lg text-white">
-                                {school.school_name}
-                              </h3>
-                              {school.city && (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-white/60 bg-white/5 border border-white/10 px-2 py-0.5 rounded-md">
-                                  <MapPin className="w-3 h-3 text-[#A67C52]" />
-                                  {school.city}
-                                </span>
-                              )}
-                            </div>
-                            <p className="text-xs text-white/50">
-                              Son Sipariş: {new Date(school.latest_date).toLocaleString()}
-                            </p>
-                          </div>
-                        </div>
-                        <span className="text-xs font-semibold text-[#A67C52] bg-[#A67C52]/10 px-2.5 py-1 rounded-md shrink-0">
-                          {school.total_orders} sipariş
-                        </span>
-                      </div>
-                    </AccordionTrigger>
-                    <AccordionContent className="px-6 pb-6 pt-2">
-                      <Accordion type="multiple" className="space-y-3">
-                        {school.packages.map((pkg: any) => (
-                          <AccordionItem
-                            key={pkg.id}
-                            value={pkg.id}
-                            className="border border-white/5 bg-white/5 rounded-lg overflow-hidden"
-                          >
-                            <AccordionTrigger className="px-4 py-3 hover:bg-white/5 transition-colors [&[data-state=open]]:bg-white/5 hover:no-underline group">
-                              <div className="flex items-center justify-between w-full pr-4 text-left">
-                                <div>
-                                  <h4 className="font-medium text-white">{pkg.package_name}</h4>
-                                  <div className="text-xs text-white/50 flex items-center gap-2 mt-1">
-                                    <span>{pkg.quantity} adet</span>
-                                    <span>•</span>
-                                    <span className="text-[#A67C52]">
-                                      {Number(pkg.total_price).toLocaleString()} ₺
-                                    </span>
-                                  </div>
-                                </div>
-                                <div className="flex items-center gap-3">
-                                  <Badge
-                                    className={
-                                      pkg.order_status === "Hazırlandı"
-                                        ? "border-transparent bg-emerald-500/15 text-emerald-400"
-                                        : "border-transparent bg-[#A67C52]/20 text-[#A67C52]"
-                                    }
-                                  >
-                                    {pkg.order_status}
-                                  </Badge>
-                                </div>
-                              </div>
-                            </AccordionTrigger>
-                            <AccordionContent className="px-4 pb-4 pt-2">
-                              <div className="flex justify-end gap-2 mb-4">
-                                <div className="flex bg-black/40 border border-white/10 p-1 rounded-xl">
-                                  {["Bekliyor", "Üretimde", "Kargoya Hazır", "Teslim Edildi"].map(
-                                    (status) => (
-                                      <button
-                                        key={status}
-                                        disabled={updatePackageStatus.isPending}
-                                        onClick={(e) => {
-                                          e.preventDefault();
-                                          e.stopPropagation();
-                                          updatePackageStatus.mutate({
-                                            schoolId: pkg.school_id,
-                                            packageName: pkg.package_name,
-                                            newStatus: status,
-                                            directOrderId: pkg.direct_order_id,
-                                          });
-                                        }}
-                                        className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
-                                          pkg.order_status === status
-                                            ? "bg-[#A67C52] text-black shadow-md"
-                                            : "text-white/50 hover:text-white hover:bg-white/10"
-                                        }`}
-                                      >
-                                        {status}
-                                      </button>
-                                    ),
-                                  )}
-                                </div>
-                              </div>
-
-                              <div className="space-y-2">
-                                <div className="flex items-center justify-between mb-2">
-                                  <h5 className="text-xs font-semibold text-white/50 uppercase tracking-wider">
-                                    Şube Dağılımı
-                                  </h5>
-                                  <span className="text-[11px] text-white/40">
-                                    Kod ve notları görmek için şubeye tıklayın
-                                  </span>
-                                </div>
-                                {pkg.class_breakdown.length === 0 ? (
-                                  <div className="text-sm text-white/40 italic">
-                                    Veri bulunamadı
-                                  </div>
-                                ) : (
-                                  pkg.class_breakdown.map((cb: ClassBreakdownItem, i: number) => (
-                                    <button
-                                      key={i}
-                                      type="button"
-                                      onClick={() =>
-                                        openClassOrdersModal({
-                                          schoolName: school.school_name,
-                                          packageId: String(pkg.selection_key),
-                                          packageName: pkg.package_name,
-                                          className: cb.class_name,
-                                          orders: cb.orders,
-                                        })
-                                      }
-                                      className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-black/30 hover:bg-white/10 border border-white/5 hover:border-[#A67C52]/40 transition-all cursor-pointer group text-left"
-                                    >
-                                      <div className="flex items-center gap-2.5">
-                                        <span className="text-sm font-semibold text-white group-hover:text-[#A67C52] transition-colors">
-                                          {cb.class_name}
-                                        </span>
-                                        {cb.notes_count > 0 && (
-                                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-300 bg-amber-500/15 border border-amber-500/25 px-2 py-0.5 rounded-md">
-                                            <StickyNote className="w-3 h-3" />
-                                            {cb.notes_count} not
-                                          </span>
-                                        )}
-                                      </div>
-                                      <div className="flex items-center gap-2">
-                                        <span className="text-xs font-semibold text-[#A67C52] bg-[#A67C52]/10 px-2.5 py-1 rounded-md">
-                                          {cb.count} sipariş
-                                        </span>
-                                        <ChevronRight className="w-4 h-4 text-white/30 group-hover:text-[#A67C52] group-hover:translate-x-0.5 transition-all" />
-                                      </div>
-                                    </button>
-                                  ))
-                                )}
-                              </div>
-                            </AccordionContent>
-                          </AccordionItem>
-                        ))}
-                      </Accordion>
-                    </AccordionContent>
-                  </AccordionItem>
-                ))}
-              </Accordion>
-            )}
-          </div>
-        )}
-      </motion.div>
 
       {/* Baskı Dosyaları (Kod ve Not Referansı) */}
       <motion.div
