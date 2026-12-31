@@ -26,6 +26,8 @@ import {
   EyeOff,
   Clock,
   AlertTriangle,
+  Archive,
+  ArchiveRestore,
 } from "lucide-react";
 import { uploadFileToR2, getR2FileUrl, getR2PublicUrl } from "../lib/r2";
 import {
@@ -804,6 +806,10 @@ interface SchoolExpirationInfo {
   remainingHours: number;
   badgeText: string;
   formattedExpiryDate: string | null;
+}
+
+function isSchoolArchived(school: any): boolean {
+  return Boolean(school?.is_archived === true || school?.package_statuses?.is_archived === true);
 }
 
 function getSchoolExpirationInfo(school: any, nowMs: number = Date.now()): SchoolExpirationInfo {
@@ -2044,6 +2050,8 @@ function ManageSchools() {
   const [durationModalSchool, setDurationModalSchool] = useState<any | null>(null);
   const [modalDurationPreset, setModalDurationPreset] = useState<PortalDurationPreset>("10");
   const [modalCustomDays, setModalCustomDays] = useState("10");
+  const [schoolsArchiveTab, setSchoolsArchiveTab] = useState<"active" | "archived">("active");
+  const [archiveConfirmSchool, setArchiveConfirmSchool] = useState<any | null>(null);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -2262,6 +2270,81 @@ function ManageSchools() {
       qc.invalidateQueries({ queryKey: ["schools"] });
       setDurationModalSchool(null);
       toast.success("Okul durumu ve süreç bilgisi güncellendi");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const archiveSchoolMutation = useMutation({
+    mutationFn: async ({ school, archived }: { school: any; archived: boolean }) => {
+      const basePkgStatuses =
+        school?.package_statuses && typeof school.package_statuses === "object"
+          ? school.package_statuses
+          : {};
+      const nextPackageStatuses = {
+        ...basePkgStatuses,
+        is_archived: archived,
+        ...(archived ? { portal_expires_at: null, portal_duration_days: null } : {}),
+      };
+
+      const basePayload: Record<string, any> = {
+        package_statuses: nextPackageStatuses,
+        ...(archived ? { status: "Pasif", is_active: false } : {}),
+      };
+
+      const primaryRes = await (supabase as any)
+        .from("schools")
+        .update({
+          ...basePayload,
+          is_archived: archived,
+        })
+        .eq("id", school.id);
+
+      if (primaryRes.error) {
+        const errMsg = String(primaryRes.error.message || "").toLowerCase();
+        const errCode = String(primaryRes.error.code || "");
+        const isMissingArchivedCol =
+          errCode === "42703" ||
+          errCode === "PGRST204" ||
+          (errMsg.includes("is_archived") &&
+            (errMsg.includes("column") || errMsg.includes("schema cache")));
+
+        if (!isMissingArchivedCol) {
+          throw new Error(primaryRes.error.message);
+        }
+
+        const fallbackRes = await (supabase as any)
+          .from("schools")
+          .update(basePayload)
+          .eq("id", school.id);
+
+        if (fallbackRes.error) {
+          throw new Error(fallbackRes.error.message);
+        }
+      }
+
+      return { id: school.id, archived, nextPackageStatuses };
+    },
+    onSuccess: (res) => {
+      qc.setQueryData(["schools"], (old: any[] | undefined) => {
+        if (!Array.isArray(old)) return old;
+        return old.map((item) =>
+          String(item.id) === String(res.id)
+            ? {
+                ...item,
+                is_archived: res.archived,
+                ...(res.archived ? { status: "Pasif", is_active: false } : {}),
+                package_statuses: res.nextPackageStatuses,
+              }
+            : item,
+        );
+      });
+      qc.invalidateQueries({ queryKey: ["schools"] });
+      setArchiveConfirmSchool(null);
+      toast.success(
+        res.archived
+          ? "Okul arşivlendi ve portal linki kapatıldı. Siparişler ve Muhasebe kayıtları korundu."
+          : "Okul arşivden geri yüklendi.",
+      );
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -2544,9 +2627,23 @@ function ManageSchools() {
     );
   }, [groupedBySchool, printSearch, printCityFilter, printSort]);
 
+  const activeSchoolsCount = useMemo(
+    () => schools.filter((s: any) => !isSchoolArchived(s)).length,
+    [schools],
+  );
+
+  const archivedSchoolsCount = useMemo(
+    () => schools.filter((s: any) => isSchoolArchived(s)).length,
+    [schools],
+  );
+
   const filteredAllSchools = useMemo(() => {
     const q = schoolsSearch.trim().toLocaleLowerCase("tr");
     const filtered = schools.filter((s: any) => {
+      const archived = isSchoolArchived(s);
+      if (schoolsArchiveTab === "archived" ? !archived : archived) {
+        return false;
+      }
       const nameMatch =
         !q ||
         String(s?.name || "")
@@ -2559,7 +2656,10 @@ function ManageSchools() {
           .toLocaleLowerCase("tr") === schoolsCityFilter.toLocaleLowerCase("tr");
       const normalizedStatus =
         String(s?.status || "Aktif").toLowerCase() === "aktif" ? "Aktif" : "Pasif";
-      const statusMatch = schoolsStatusFilter === "all" || normalizedStatus === schoolsStatusFilter;
+      const statusMatch =
+        schoolsArchiveTab === "archived" ||
+        schoolsStatusFilter === "all" ||
+        normalizedStatus === schoolsStatusFilter;
       return nameMatch && cityMatch && statusMatch;
     });
 
@@ -2571,6 +2671,7 @@ function ManageSchools() {
     );
   }, [
     schools,
+    schoolsArchiveTab,
     schoolsSearch,
     schoolsCityFilter,
     schoolsStatusFilter,
@@ -3228,7 +3329,7 @@ function ManageSchools() {
             isAllSchoolsOpen ? "border-b border-white/5" : ""
           }`}
         >
-          <div className="flex items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
               <div className="flex items-center gap-2.5">
                 <h2 className="font-semibold text-lg text-white">Tüm Okullar</h2>
@@ -3236,23 +3337,69 @@ function ManageSchools() {
                   {filteredAllSchools.length} okul
                 </Badge>
               </div>
-              <p className="text-xs text-white/50">Sisteme kayıtlı okulların portal linkleri.</p>
+              <p className="text-xs text-white/50">
+                {schoolsArchiveTab === "archived"
+                  ? "Arşivlenmiş okullar (portal linkleri kapalıdır, Siparişler ve Muhasebe kayıtları korunur)."
+                  : "Sisteme kayıtlı okulların portal linkleri."}
+              </p>
             </div>
-            <button
-              type="button"
-              aria-label={isAllSchoolsOpen ? "Bölümü daralt" : "Bölümü genişlet"}
-              onClick={(e) => {
-                e.stopPropagation();
-                setIsAllSchoolsOpen((prev) => !prev);
-              }}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-[#131316] text-[#A67C52] hover:bg-[#A67C52]/15 hover:border-[#A67C52]/40 transition-colors cursor-pointer"
-            >
-              <ChevronDown
-                className={`h-4 w-4 transition-transform duration-200 ${
-                  isAllSchoolsOpen ? "rotate-180" : ""
-                }`}
-              />
-            </button>
+            <div className="flex items-center gap-2.5" onClick={(e) => e.stopPropagation()}>
+              <div className="inline-flex items-center rounded-xl border border-white/10 bg-[#0B0B0D] p-1">
+                <button
+                  type="button"
+                  onClick={() => setSchoolsArchiveTab("active")}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                    schoolsArchiveTab === "active"
+                      ? "bg-[#A67C52] text-white shadow-sm"
+                      : "text-white/60 hover:text-white"
+                  }`}
+                >
+                  <span>Aktif Liste</span>
+                  <span
+                    className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                      schoolsArchiveTab === "active"
+                        ? "bg-black/25 text-white"
+                        : "bg-white/10 text-white/70"
+                    }`}
+                  >
+                    {activeSchoolsCount}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSchoolsArchiveTab("archived")}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                    schoolsArchiveTab === "archived"
+                      ? "bg-[#A67C52] text-white shadow-sm"
+                      : "text-white/60 hover:text-white"
+                  }`}
+                >
+                  <Archive className="w-3.5 h-3.5" />
+                  <span>Arşivlenenler</span>
+                  <span
+                    className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                      schoolsArchiveTab === "archived"
+                        ? "bg-black/25 text-white"
+                        : "bg-white/10 text-white/70"
+                    }`}
+                  >
+                    {archivedSchoolsCount}
+                  </span>
+                </button>
+              </div>
+              <button
+                type="button"
+                aria-label={isAllSchoolsOpen ? "Bölümü daralt" : "Bölümü genişlet"}
+                onClick={() => setIsAllSchoolsOpen((prev) => !prev)}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-[#131316] text-[#A67C52] hover:bg-[#A67C52]/15 hover:border-[#A67C52]/40 transition-colors cursor-pointer"
+              >
+                <ChevronDown
+                  className={`h-4 w-4 transition-transform duration-200 ${
+                    isAllSchoolsOpen ? "rotate-180" : ""
+                  }`}
+                />
+              </button>
+            </div>
           </div>
 
           {isAllSchoolsOpen && (
@@ -3298,13 +3445,16 @@ function ManageSchools() {
               ) : filteredAllSchools.length === 0 ? (
                 <TableRow className="border-white/5 hover:bg-transparent">
                   <TableCell colSpan={6} className="text-center text-white/40 py-8">
-                    Filtrelere uygun okul bulunamadı.
+                    {schoolsArchiveTab === "archived"
+                      ? "Arşivlenmiş okul bulunmuyor."
+                      : "Filtrelere uygun okul bulunamadı."}
                   </TableCell>
                 </TableRow>
               ) : (
                 filteredAllSchools.map((s: any) => {
                   const link = `${origin}/portal/${s.id}`;
                   const schoolOrderCount = orderCountBySchoolId.get(String(s.id)) || 0;
+                  const archived = isSchoolArchived(s);
                   return (
                     <TableRow
                       key={s.id}
@@ -3325,93 +3475,136 @@ function ManageSchools() {
                         {s.login_username}
                       </TableCell>
                       <TableCell>
-                        <button
-                          onClick={() => {
-                            navigator.clipboard?.writeText(link);
-                            toast.success("Bağlantı kopyalandı");
-                          }}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs hover:border-[#A67C52]/60 hover:text-[#A67C52] transition-colors cursor-pointer text-white/70"
-                        >
-                          <Link2 className="h-3 w-3" />
-                          /portal/{s.id}
-                          <Copy className="h-3 w-3 text-white/40" />
-                        </button>
+                        {archived ? (
+                          <span className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-1.5 text-xs text-red-300/80">
+                            <Archive className="h-3 w-3" />
+                            Portal Linki Kapalı
+                          </span>
+                        ) : (
+                          <button
+                            onClick={() => {
+                              navigator.clipboard?.writeText(link);
+                              toast.success("Bağlantı kopyalandı");
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs hover:border-[#A67C52]/60 hover:text-[#A67C52] transition-colors cursor-pointer text-white/70"
+                          >
+                            <Link2 className="h-3 w-3" />
+                            /portal/{s.id}
+                            <Copy className="h-3 w-3 text-white/40" />
+                          </button>
+                        )}
                       </TableCell>
                       <TableCell>
-                        {(() => {
-                          const isRowActive = String(s.status).toLowerCase() === "aktif";
-                          const expInfo = getSchoolExpirationInfo(s, nowMs);
-                          return (
-                            <div className="flex flex-wrap items-center gap-2">
-                              <Select
-                                value={isRowActive ? "Aktif" : "Pasif"}
-                                onValueChange={(val) => {
-                                  if (val === "Aktif") {
-                                    openDurationModalForSchool(s);
-                                  } else {
-                                    toggleActiveStatus.mutate({
-                                      id: s.id,
-                                      status: "Pasif",
-                                      durationPayload: {
-                                        portal_expires_at: null,
-                                        portal_duration_days: null,
-                                      },
-                                      currentPackageStatuses: s.package_statuses,
-                                    });
-                                  }
-                                }}
-                              >
-                                <SelectTrigger
-                                  className={`w-[100px] h-8 text-xs border-transparent focus:ring-0 ${
-                                    isRowActive
-                                      ? "bg-emerald-500/15 text-emerald-400"
-                                      : "bg-red-500/15 text-red-400"
-                                  }`}
+                        {archived ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-zinc-500/15 text-zinc-300 border border-white/10">
+                            <Archive className="w-3 h-3 text-zinc-400" />
+                            Arşivlendi
+                          </span>
+                        ) : (
+                          (() => {
+                            const isRowActive = String(s.status).toLowerCase() === "aktif";
+                            const expInfo = getSchoolExpirationInfo(s, nowMs);
+                            return (
+                              <div className="flex flex-wrap items-center gap-2">
+                                <Select
+                                  value={isRowActive ? "Aktif" : "Pasif"}
+                                  onValueChange={(val) => {
+                                    if (val === "Aktif") {
+                                      openDurationModalForSchool(s);
+                                    } else {
+                                      toggleActiveStatus.mutate({
+                                        id: s.id,
+                                        status: "Pasif",
+                                        durationPayload: {
+                                          portal_expires_at: null,
+                                          portal_duration_days: null,
+                                        },
+                                        currentPackageStatuses: s.package_statuses,
+                                      });
+                                    }
+                                  }}
                                 >
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="Aktif" className="text-emerald-500">
-                                    Aktif
-                                  </SelectItem>
-                                  <SelectItem value="Pasif" className="text-red-500">
-                                    Pasif
-                                  </SelectItem>
-                                </SelectContent>
-                              </Select>
+                                  <SelectTrigger
+                                    className={`w-[100px] h-8 text-xs border-transparent focus:ring-0 ${
+                                      isRowActive
+                                        ? "bg-emerald-500/15 text-emerald-400"
+                                        : "bg-red-500/15 text-red-400"
+                                    }`}
+                                  >
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="Aktif" className="text-emerald-500">
+                                      Aktif
+                                    </SelectItem>
+                                    <SelectItem value="Pasif" className="text-red-500">
+                                      Pasif
+                                    </SelectItem>
+                                  </SelectContent>
+                                </Select>
 
-                              {isRowActive && (
-                                <button
-                                  type="button"
-                                  onClick={() => openDurationModalForSchool(s)}
-                                  title={
-                                    expInfo.formattedExpiryDate
-                                      ? `Bitiş: ${expInfo.formattedExpiryDate} (Süreyi düzenlemek için tıklayın)`
-                                      : "Süreyi düzenlemek için tıklayın"
-                                  }
-                                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer ${
-                                    expInfo.hasExpiration
-                                      ? expInfo.isUrgent
-                                        ? "bg-amber-500/15 text-amber-300 border-amber-500/30 hover:bg-amber-500/25"
-                                        : "bg-[#A67C52]/15 text-[#A67C52] border-[#A67C52]/30 hover:bg-[#A67C52]/25"
-                                      : "bg-white/5 text-white/50 border-white/10 hover:border-[#A67C52]/40 hover:text-white/80"
-                                  }`}
-                                >
-                                  <Clock className="w-3 h-3 shrink-0" />
-                                  <span>{expInfo.badgeText}</span>
-                                </button>
-                              )}
-                            </div>
-                          );
-                        })()}
+                                {isRowActive && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openDurationModalForSchool(s)}
+                                    title={
+                                      expInfo.formattedExpiryDate
+                                        ? `Bitiş: ${expInfo.formattedExpiryDate} (Süreyi düzenlemek için tıklayın)`
+                                        : "Süreyi düzenlemek için tıklayın"
+                                    }
+                                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer ${
+                                      expInfo.hasExpiration
+                                        ? expInfo.isUrgent
+                                          ? "bg-amber-500/15 text-amber-300 border-amber-500/30 hover:bg-amber-500/25"
+                                          : "bg-[#A67C52]/15 text-[#A67C52] border-[#A67C52]/30 hover:bg-[#A67C52]/25"
+                                        : "bg-white/5 text-white/50 border-white/10 hover:border-[#A67C52]/40 hover:text-white/80"
+                                    }`}
+                                  >
+                                    <Clock className="w-3 h-3 shrink-0" />
+                                    <span>{expInfo.badgeText}</span>
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })()
+                        )}
                       </TableCell>
                       <TableCell className="text-right flex items-center justify-end gap-2">
-                        <EditSchoolDialog
-                          school={s}
-                          catalogProducts={products}
-                          uniqueCities={uniqueCities}
-                        />
-                        <ManageClassesModal schoolSlug={s.id} />
+                        {archived ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={archiveSchoolMutation.isPending}
+                            onClick={() =>
+                              archiveSchoolMutation.mutate({ school: s, archived: false })
+                            }
+                            className="h-8 px-3 rounded-lg border-emerald-500/30 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 hover:text-emerald-300 hover:border-emerald-500/50 text-xs font-medium cursor-pointer"
+                          >
+                            <ArchiveRestore className="w-3.5 h-3.5 mr-1.5" />
+                            Geri Yükle
+                          </Button>
+                        ) : (
+                          <>
+                            <EditSchoolDialog
+                              school={s}
+                              catalogProducts={products}
+                              uniqueCities={uniqueCities}
+                            />
+                            <ManageClassesModal schoolSlug={s.id} />
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              title="Okulu Arşivle"
+                              onClick={() => setArchiveConfirmSchool(s)}
+                              className="h-8 px-2.5 rounded-lg border-white/10 bg-[#131316] text-white/60 hover:text-amber-300 hover:border-amber-500/40 hover:bg-amber-500/10 text-xs font-medium cursor-pointer transition-colors"
+                            >
+                              <Archive className="w-3.5 h-3.5 mr-1.5" />
+                              Arşivle
+                            </Button>
+                          </>
+                        )}
                       </TableCell>
                     </TableRow>
                   );
@@ -3421,6 +3614,53 @@ function ManageSchools() {
           </Table>
         )}
       </motion.div>
+
+      {/* Archive School Confirmation Modal */}
+      <Dialog
+        open={!!archiveConfirmSchool}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setArchiveConfirmSchool(null);
+        }}
+      >
+        <DialogContent className="bg-[#131316] border border-white/10 text-white max-w-md rounded-2xl p-6 shadow-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-bold text-white flex items-center gap-2">
+              <Archive className="w-5 h-5 text-amber-400" />
+              Okulu Arşivle
+            </DialogTitle>
+            <DialogDescription className="text-sm text-white/70 pt-2 leading-relaxed">
+              <span className="font-semibold text-white block mb-2">
+                {archiveConfirmSchool?.name}
+              </span>
+              Bu okul listeden gizlenecek ve portal linki kapatılacak, ancak Siparişler ve Muhasebe
+              kayıtları silinmeyecektir.
+            </DialogDescription>
+          </DialogHeader>
+
+          <DialogFooter className="gap-2 sm:gap-2 pt-4">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setArchiveConfirmSchool(null)}
+              className="border-white/10 bg-white/5 text-white hover:bg-white/10 hover:text-white rounded-xl cursor-pointer"
+            >
+              İptal
+            </Button>
+            <Button
+              type="button"
+              disabled={archiveSchoolMutation.isPending}
+              onClick={() => {
+                if (!archiveConfirmSchool) return;
+                archiveSchoolMutation.mutate({ school: archiveConfirmSchool, archived: true });
+              }}
+              className="bg-[#A67C52] hover:bg-[#A67C52]/90 text-white font-semibold rounded-xl cursor-pointer shadow-lg shadow-[#A67C52]/20"
+            >
+              {archiveSchoolMutation.isPending && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
+              Arşivle
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Portal Duration (Süreç) Setup Modal */}
       <Dialog

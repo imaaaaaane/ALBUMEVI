@@ -70,7 +70,7 @@ function SchoolPortal() {
       // Hna rje3na l is_active li kayna f Supabase dyalk
       const { data: school, error: schoolError } = await (supabase as any)
         .from("schools")
-        .select("id, name, city, unique_link_slug, status, is_active, package_statuses")
+        .select("*")
         .eq(queryColumn, slug)
         .maybeSingle();
 
@@ -253,6 +253,25 @@ function SchoolPortal() {
     }
     return `son ${remainingDaysCeil} gün`;
   })();
+
+  const isArchived = Boolean(
+    school?.is_archived === true || school?.package_statuses?.is_archived === true,
+  );
+
+  if (isArchived) {
+    return (
+      <div className="min-h-screen bg-[#0C0A09] flex flex-col items-center justify-center p-6 font-sans text-white relative overflow-hidden">
+        <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-[#A67C52]/20 rounded-full blur-[100px] pointer-events-none" />
+        <div className="max-w-md w-full bg-[#131316] border border-white/10 rounded-3xl p-8 relative z-10 shadow-2xl flex flex-col items-center text-center">
+          <div className="w-20 h-20 bg-red-500/10 rounded-full flex items-center justify-center mb-6">
+            <Lock className="w-10 h-10 text-red-500" />
+          </div>
+          <h1 className="text-2xl font-bold mb-4">Portal Kapalı</h1>
+          <p className="text-white/70 mb-4 leading-relaxed">Bu portal linki artık aktif değil.</p>
+        </div>
+      </div>
+    );
+  }
 
   if (
     String(school?.status || "Aktif").toLowerCase() === "pasif" ||
