@@ -117,8 +117,6 @@ const FAQS = [
   },
 ];
 
-const MotionLink = motion(Link);
-
 const TypewriterHeadline = ({ text1, text2 }: { text1: string; text2: string }) => {
   return (
     <h1 className="font-serif text-4xl sm:text-5xl lg:text-[3.35rem] font-semibold italic leading-[1.12] tracking-tight text-white max-w-md">
@@ -274,15 +272,7 @@ function Landing() {
             </a>
           </nav>
 
-          <div className="flex items-center gap-3">
-            <MotionLink
-              to="/admin-login"
-              whileHover={{ scale: 1.03 }}
-              whileTap={{ scale: 0.97 }}
-              className="inline-flex items-center justify-center px-4 py-1.5 text-sm font-medium bg-white/5 backdrop-blur-md border border-white/10 rounded-full transition-all duration-300 hover:-translate-y-0.5 hover:border-[#D4B8A8]/50 hover:text-[#D4B8A8] hover:shadow-lg hover:shadow-[#D4B8A8]/10 text-white"
-            >
-              {t("cta.adminLogin")}
-            </MotionLink>
+          <div className="flex items-center shrink-0">
             <LanguageSwitcher />
           </div>
         </div>
@@ -450,7 +440,9 @@ function Landing() {
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-zinc-950/85 via-zinc-950/15 to-transparent" />
                   <div className="absolute bottom-4 left-4 right-4 flex items-center justify-between text-xs text-zinc-200 bg-zinc-900/70 backdrop-blur-xl border border-white/15 px-4 py-3 rounded-xl shadow-lg">
-                    <span className="font-medium tracking-wide">Gerçek Stüdyo & Okul Çekimlerimiz</span>
+                    <span className="font-medium tracking-wide">
+                      Gerçek Stüdyo & Okul Çekimlerimiz
+                    </span>
                     <span className="bg-gradient-to-r from-amber-300 to-orange-400 bg-clip-text text-transparent font-bold tracking-wider uppercase text-[11px]">
                       100% Orijinal
                     </span>
@@ -549,7 +541,10 @@ function Landing() {
       </section>
 
       {/* PHOTOGRAPHERS SECTION */}
-      <section id="cekimciler" className="relative px-6 py-24 max-w-7xl mx-auto bg-zinc-950 overflow-hidden">
+      <section
+        id="cekimciler"
+        className="relative px-6 py-24 max-w-7xl mx-auto bg-zinc-950 overflow-hidden"
+      >
         {/* Subtle Colorful Ambient Glow */}
         <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[300px] bg-gradient-to-r from-amber-500/10 via-orange-500/10 to-rose-500/10 blur-[140px] rounded-full pointer-events-none" />
 
@@ -829,9 +824,7 @@ function Landing() {
                         transition: { height: { duration: 0.3 }, opacity: { duration: 0.2 } },
                       }}
                     >
-                      <div className="px-6 pb-6 text-zinc-400 text-sm leading-relaxed">
-                        {faq.a}
-                      </div>
+                      <div className="px-6 pb-6 text-zinc-400 text-sm leading-relaxed">{faq.a}</div>
                     </motion.div>
                   )}
                 </AnimatePresence>
@@ -950,7 +943,10 @@ function Landing() {
       </motion.section>
 
       {/* FOOTER & CONTACT (Standard Scroll) */}
-      <footer id="iletisim" className="relative border-t border-white/10 bg-zinc-950 pt-24 pb-8 overflow-hidden">
+      <footer
+        id="iletisim"
+        className="relative border-t border-white/10 bg-zinc-950 pt-24 pb-8 overflow-hidden"
+      >
         {/* Ambient Champagne Glow */}
         <div className="absolute top-1/3 left-1/4 w-[480px] h-[480px] bg-[#D4B8A8]/8 blur-[160px] rounded-full pointer-events-none" />
 
@@ -987,8 +983,12 @@ function Landing() {
                   <Phone className="w-5 h-5 text-[#D4B8A8]" />
                 </div>
                 <div>
-                  <p className="text-xs text-zinc-400 uppercase tracking-wider">{t("contact.phone")}</p>
-                  <p className="font-bold text-white group-hover:text-[#D4B8A8] transition-colors">05362100021</p>
+                  <p className="text-xs text-zinc-400 uppercase tracking-wider">
+                    {t("contact.phone")}
+                  </p>
+                  <p className="font-bold text-white group-hover:text-[#D4B8A8] transition-colors">
+                    05362100021
+                  </p>
                 </div>
               </a>
 
@@ -1000,8 +1000,12 @@ function Landing() {
                   <Mail className="w-5 h-5 text-[#D4B8A8]" />
                 </div>
                 <div>
-                  <p className="text-xs text-zinc-400 uppercase tracking-wider">{t("contact.email")}</p>
-                  <p className="font-bold text-white group-hover:text-[#D4B8A8] transition-colors">okulcekimleri@gmail.com</p>
+                  <p className="text-xs text-zinc-400 uppercase tracking-wider">
+                    {t("contact.email")}
+                  </p>
+                  <p className="font-bold text-white group-hover:text-[#D4B8A8] transition-colors">
+                    okulcekimleri@gmail.com
+                  </p>
                 </div>
               </a>
 
@@ -1010,7 +1014,9 @@ function Landing() {
                   <MapPin className="w-5 h-5 text-[#D4B8A8]" />
                 </div>
                 <div>
-                  <p className="text-xs text-zinc-400 uppercase tracking-wider">{t("contact.address")}</p>
+                  <p className="text-xs text-zinc-400 uppercase tracking-wider">
+                    {t("contact.address")}
+                  </p>
                   <p className="font-bold text-sm text-white leading-snug">
                     TİLMERÇ MH İBRAHİM HAKKI CD TOKİ KAZIM KARABEKİR ORTAOKUL KARŞISI / BATMAN
                   </p>
@@ -1186,13 +1192,21 @@ function Landing() {
                       >
                         <div className="w-12 h-12 rounded-full overflow-hidden shrink-0">
                           <img
-                            src={photographer.img ? getR2PublicUrl(photographer.img) : photographer.image_url ? getR2PublicUrl(photographer.image_url) : ""}
+                            src={
+                              photographer.img
+                                ? getR2PublicUrl(photographer.img)
+                                : photographer.image_url
+                                  ? getR2PublicUrl(photographer.image_url)
+                                  : ""
+                            }
                             alt={photographer.full_name || photographer.name}
                             className="w-full h-full object-cover"
                           />
                         </div>
                         <div>
-                          <p className="font-bold text-sm text-white">{photographer.full_name || photographer.name}</p>
+                          <p className="font-bold text-sm text-white">
+                            {photographer.full_name || photographer.name}
+                          </p>
                           <a
                             href={`https://wa.me/${(photographer.phone || "").replace(/[^0-9]/g, "")}`}
                             target="_blank"

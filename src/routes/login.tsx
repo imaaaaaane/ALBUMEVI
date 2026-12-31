@@ -206,15 +206,6 @@ function SchoolLogin() {
                   Giriş Yap
                 </Button>
               </form>
-
-              <div className="mt-8 border-t border-white/10 pt-5 text-center text-sm">
-                <Link
-                  to="/admin-login"
-                  className="text-white/70 hover:text-white transition-colors font-medium"
-                >
-                  Yönetici Girişi →
-                </Link>
-              </div>
             </motion.div>
           )}
         </AnimatePresence>
