@@ -28,7 +28,18 @@ import {
   AlertTriangle,
   Archive,
   ArchiveRestore,
+  Calendar,
+  Truck,
 } from "lucide-react";
+import {
+  PRODUCTION_STAGES,
+  type ProductionStageKey,
+  getSchoolProductionStage,
+  getSchoolEstimatedDeliveryDate,
+  formatTurkishDeliveryDate,
+  stageKeyToLegacyLabel,
+  updateSchoolProductionTracking,
+} from "@/lib/production-stage";
 import { uploadFileToR2, getR2FileUrl, getR2PublicUrl } from "../lib/r2";
 import {
   fetchAllRows,
@@ -808,6 +819,13 @@ interface SchoolExpirationInfo {
   formattedExpiryDate: string | null;
 }
 
+const TRACKING_STAGE_BADGE_CLASS: Record<ProductionStageKey, string> = {
+  bekliyor: "bg-zinc-500/15 text-zinc-300 border-zinc-400/30 hover:bg-zinc-500/25",
+  uretimde: "bg-indigo-500/15 text-indigo-300 border-indigo-400/35 hover:bg-indigo-500/25",
+  kargoya_hazir: "bg-amber-500/15 text-amber-300 border-[#A67C52]/50 hover:bg-amber-500/25",
+  teslim_edildi: "bg-emerald-500/15 text-emerald-300 border-emerald-400/35 hover:bg-emerald-500/25",
+};
+
 function isSchoolArchived(school: any): boolean {
   return Boolean(school?.is_archived === true || school?.package_statuses?.is_archived === true);
 }
@@ -1053,6 +1071,8 @@ function EditSchoolDialog({ school, catalogProducts, uniqueCities = [] }: EditSc
   const [status, setStatus] = useState("Aktif");
   const [durationPreset, setDurationPreset] = useState<PortalDurationPreset>("unlimited");
   const [customDays, setCustomDays] = useState("10");
+  const [productionStage, setProductionStage] = useState<ProductionStageKey>("bekliyor");
+  const [estimatedDeliveryDate, setEstimatedDeliveryDate] = useState("");
   const [packageLines, setPackageLines] = useState<EditSchoolPackageLine[]>([]);
 
   useEffect(() => {
@@ -1064,6 +1084,8 @@ function EditSchoolDialog({ school, catalogProducts, uniqueCities = [] }: EditSc
     setPassword(school.login_password || "");
     const isCurrentlyActive = String(school.status).toLowerCase() === "aktif";
     setStatus(isCurrentlyActive ? "Aktif" : "Pasif");
+    setProductionStage(getSchoolProductionStage(school));
+    setEstimatedDeliveryDate(getSchoolEstimatedDeliveryDate(school) || "");
     setShowPassword(false);
 
     const expInfo = getSchoolExpirationInfo(school);
@@ -1240,9 +1262,10 @@ function EditSchoolDialog({ school, catalogProducts, uniqueCities = [] }: EditSc
         ...durationPayload,
       };
 
-      const { error: schoolError } = await (supabase as any)
-        .from("schools")
-        .update({
+      await updateSchoolProductionTracking(supabase, school, {
+        production_stage: productionStage,
+        estimated_delivery_date: estimatedDeliveryDate.trim() || null,
+        extraFields: {
           name: name.trim(),
           city: city.trim() || null,
           login_username: username.trim(),
@@ -1250,10 +1273,8 @@ function EditSchoolDialog({ school, catalogProducts, uniqueCities = [] }: EditSc
           status: status,
           is_active: status === "Aktif",
           package_statuses: updatedPackageStatuses,
-        })
-        .eq("id", school.id);
-
-      if (schoolError) throw new Error(schoolError.message);
+        },
+      });
 
       // 3. Resolve product IDs for all packages
       const resolvedPackages: Array<{
@@ -1508,6 +1529,68 @@ function EditSchoolDialog({ school, catalogProducts, uniqueCities = [] }: EditSc
                 allowKeepExisting
               />
             )}
+
+            {/* Üretim Aşaması & Tahmini Teslim Tarihi */}
+            <div className="space-y-3 rounded-xl border border-white/10 bg-white/[0.02] p-3.5">
+              <div className="flex items-center gap-2">
+                <Truck className="w-4 h-4 text-[#A67C52]" />
+                <div>
+                  <Label className="text-white/90 font-semibold text-xs block">
+                    Üretim Aşaması & Teslimat Takibi
+                  </Label>
+                  <p className="text-[11px] text-white/45">
+                    Portal Pasif durumdayken okul bu aşamayı canlı takip ekranında görür.
+                  </p>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label className="text-white/70 text-xs">Üretim Aşaması</Label>
+                  <Select
+                    value={productionStage}
+                    onValueChange={(val) => setProductionStage(val as ProductionStageKey)}
+                  >
+                    <SelectTrigger className="bg-white/5 border-white/10 text-white rounded-xl h-10">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="bg-[#131316] border-white/10 text-white">
+                      {PRODUCTION_STAGES.map((st) => (
+                        <SelectItem key={st.key} value={st.key}>
+                          {st.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-white/70 text-xs">
+                    {productionStage === "teslim_edildi"
+                      ? "Teslim Tarihi (Opsiyonel)"
+                      : "Tahmini Teslim Tarihi (Opsiyonel)"}
+                  </Label>
+                  <div className="flex items-center gap-1.5">
+                    <Input
+                      type="date"
+                      value={estimatedDeliveryDate}
+                      onChange={(e) => setEstimatedDeliveryDate(e.target.value)}
+                      className="bg-white/5 border-white/10 text-white rounded-xl h-10 flex-1"
+                    />
+                    {estimatedDeliveryDate && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        title="Tarihi temizle"
+                        onClick={() => setEstimatedDeliveryDate("")}
+                        className="h-10 w-9 shrink-0 text-white/50 hover:text-white hover:bg-white/10 rounded-xl"
+                      >
+                        <X className="w-4 h-4" />
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
 
           {/* Paketler & Fiyatlar */}
@@ -2052,6 +2135,15 @@ function ManageSchools() {
   const [modalCustomDays, setModalCustomDays] = useState("10");
   const [schoolsArchiveTab, setSchoolsArchiveTab] = useState<"active" | "archived">("active");
   const [archiveConfirmSchool, setArchiveConfirmSchool] = useState<any | null>(null);
+  const [trackingModalSchool, setTrackingModalSchool] = useState<any | null>(null);
+  const [trackingStage, setTrackingStage] = useState<ProductionStageKey>("bekliyor");
+  const [trackingDeliveryDate, setTrackingDeliveryDate] = useState("");
+
+  const openTrackingModalForSchool = (schoolItem: any) => {
+    setTrackingStage(getSchoolProductionStage(schoolItem));
+    setTrackingDeliveryDate(getSchoolEstimatedDeliveryDate(schoolItem) || "");
+    setTrackingModalSchool(schoolItem);
+  };
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -2345,6 +2437,43 @@ function ManageSchools() {
           ? "Okul arşivlendi ve portal linki kapatıldı. Siparişler ve Muhasebe kayıtları korundu."
           : "Okul arşivden geri yüklendi.",
       );
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const updateTrackingMutation = useMutation({
+    mutationFn: async ({
+      school,
+      stage,
+      estimatedDeliveryDate,
+    }: {
+      school: any;
+      stage: ProductionStageKey;
+      estimatedDeliveryDate: string | null;
+    }) => {
+      const updated = await updateSchoolProductionTracking(supabase, school, {
+        production_stage: stage,
+        estimated_delivery_date: estimatedDeliveryDate,
+      });
+      return { id: school.id, ...updated };
+    },
+    onSuccess: (res) => {
+      qc.setQueryData(["schools"], (old: any[] | undefined) => {
+        if (!Array.isArray(old)) return old;
+        return old.map((item) =>
+          String(item.id) === String(res.id)
+            ? {
+                ...item,
+                production_stage: res.production_stage,
+                estimated_delivery_date: res.estimated_delivery_date,
+                package_statuses: res.package_statuses,
+              }
+            : item,
+        );
+      });
+      qc.invalidateQueries({ queryKey: ["schools"] });
+      setTrackingModalSchool(null);
+      toast.success("Üretim aşaması ve teslim tarihi güncellendi");
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -3504,66 +3633,91 @@ function ManageSchools() {
                           (() => {
                             const isRowActive = String(s.status).toLowerCase() === "aktif";
                             const expInfo = getSchoolExpirationInfo(s, nowMs);
+                            const currentStage = getSchoolProductionStage(s);
+                            const stageLabel = stageKeyToLegacyLabel(currentStage);
+                            const deliveryDateShort = formatTurkishDeliveryDate(
+                              getSchoolEstimatedDeliveryDate(s),
+                              true,
+                            );
                             return (
-                              <div className="flex flex-wrap items-center gap-2">
-                                <Select
-                                  value={isRowActive ? "Aktif" : "Pasif"}
-                                  onValueChange={(val) => {
-                                    if (val === "Aktif") {
-                                      openDurationModalForSchool(s);
-                                    } else {
-                                      toggleActiveStatus.mutate({
-                                        id: s.id,
-                                        status: "Pasif",
-                                        durationPayload: {
-                                          portal_expires_at: null,
-                                          portal_duration_days: null,
-                                        },
-                                        currentPackageStatuses: s.package_statuses,
-                                      });
-                                    }
-                                  }}
-                                >
-                                  <SelectTrigger
-                                    className={`w-[100px] h-8 text-xs border-transparent focus:ring-0 ${
-                                      isRowActive
-                                        ? "bg-emerald-500/15 text-emerald-400"
-                                        : "bg-red-500/15 text-red-400"
-                                    }`}
+                              <div className="flex flex-col items-start gap-1.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <Select
+                                    value={isRowActive ? "Aktif" : "Pasif"}
+                                    onValueChange={(val) => {
+                                      if (val === "Aktif") {
+                                        openDurationModalForSchool(s);
+                                      } else {
+                                        toggleActiveStatus.mutate({
+                                          id: s.id,
+                                          status: "Pasif",
+                                          durationPayload: {
+                                            portal_expires_at: null,
+                                            portal_duration_days: null,
+                                          },
+                                          currentPackageStatuses: s.package_statuses,
+                                        });
+                                      }
+                                    }}
                                   >
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    <SelectItem value="Aktif" className="text-emerald-500">
-                                      Aktif
-                                    </SelectItem>
-                                    <SelectItem value="Pasif" className="text-red-500">
-                                      Pasif
-                                    </SelectItem>
-                                  </SelectContent>
-                                </Select>
+                                    <SelectTrigger
+                                      className={`w-[100px] h-8 text-xs border-transparent focus:ring-0 ${
+                                        isRowActive
+                                          ? "bg-emerald-500/15 text-emerald-400"
+                                          : "bg-red-500/15 text-red-400"
+                                      }`}
+                                    >
+                                      <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                      <SelectItem value="Aktif" className="text-emerald-500">
+                                        Aktif
+                                      </SelectItem>
+                                      <SelectItem value="Pasif" className="text-red-500">
+                                        Pasif
+                                      </SelectItem>
+                                    </SelectContent>
+                                  </Select>
 
-                                {isRowActive && (
-                                  <button
-                                    type="button"
-                                    onClick={() => openDurationModalForSchool(s)}
-                                    title={
-                                      expInfo.formattedExpiryDate
-                                        ? `Bitiş: ${expInfo.formattedExpiryDate} (Süreyi düzenlemek için tıklayın)`
-                                        : "Süreyi düzenlemek için tıklayın"
-                                    }
-                                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer ${
-                                      expInfo.hasExpiration
-                                        ? expInfo.isUrgent
-                                          ? "bg-amber-500/15 text-amber-300 border-amber-500/30 hover:bg-amber-500/25"
-                                          : "bg-[#A67C52]/15 text-[#A67C52] border-[#A67C52]/30 hover:bg-[#A67C52]/25"
-                                        : "bg-white/5 text-white/50 border-white/10 hover:border-[#A67C52]/40 hover:text-white/80"
-                                    }`}
-                                  >
-                                    <Clock className="w-3 h-3 shrink-0" />
-                                    <span>{expInfo.badgeText}</span>
-                                  </button>
-                                )}
+                                  {isRowActive && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openDurationModalForSchool(s)}
+                                      title={
+                                        expInfo.formattedExpiryDate
+                                          ? `Bitiş: ${expInfo.formattedExpiryDate} (Süreyi düzenlemek için tıklayın)`
+                                          : "Süreyi düzenlemek için tıklayın"
+                                      }
+                                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer ${
+                                        expInfo.hasExpiration
+                                          ? expInfo.isUrgent
+                                            ? "bg-amber-500/15 text-amber-300 border-amber-500/30 hover:bg-amber-500/25"
+                                            : "bg-[#A67C52]/15 text-[#A67C52] border-[#A67C52]/30 hover:bg-[#A67C52]/25"
+                                          : "bg-white/5 text-white/50 border-white/10 hover:border-[#A67C52]/40 hover:text-white/80"
+                                      }`}
+                                    >
+                                      <Clock className="w-3 h-3 shrink-0" />
+                                      <span>{expInfo.badgeText}</span>
+                                    </button>
+                                  )}
+                                </div>
+
+                                <button
+                                  type="button"
+                                  onClick={() => openTrackingModalForSchool(s)}
+                                  title="Üretim aşamasını ve teslim tarihini düzenle"
+                                  className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-medium border transition-colors cursor-pointer ${TRACKING_STAGE_BADGE_CLASS[currentStage]}`}
+                                >
+                                  <Truck className="w-3 h-3 shrink-0" />
+                                  <span>{stageLabel}</span>
+                                  {deliveryDateShort && (
+                                    <>
+                                      <span className="opacity-45">•</span>
+                                      <Calendar className="w-2.5 h-2.5 shrink-0 opacity-80" />
+                                      <span>{deliveryDateShort}</span>
+                                    </>
+                                  )}
+                                </button>
                               </div>
                             );
                           })()
@@ -3614,6 +3768,113 @@ function ManageSchools() {
           </Table>
         )}
       </motion.div>
+
+      {/* Production Stage & Delivery Date Quick-Edit Modal */}
+      <Dialog
+        open={!!trackingModalSchool}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setTrackingModalSchool(null);
+        }}
+      >
+        <DialogContent className="bg-[#131316] border border-white/10 text-white max-w-md rounded-2xl p-6 shadow-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-bold text-white flex items-center gap-2">
+              <Truck className="w-5 h-5 text-[#A67C52]" />
+              Üretim Aşaması & Teslim Tarihi
+            </DialogTitle>
+            <DialogDescription className="text-xs text-white/55">
+              <span className="font-semibold text-white/90">{trackingModalSchool?.name}</span>{" "}
+              okulunun canlı takip ekranında görünen üretim aşamasını ve teslim tarihini
+              güncelleyin.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2">
+            <div className="space-y-1.5">
+              <Label className="text-white/75 text-xs">Üretim Aşaması</Label>
+              <Select
+                value={trackingStage}
+                onValueChange={(val) => setTrackingStage(val as ProductionStageKey)}
+              >
+                <SelectTrigger className="bg-white/5 border-white/10 text-white rounded-xl h-10">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="bg-[#131316] border-white/10 text-white">
+                  {PRODUCTION_STAGES.map((st) => (
+                    <SelectItem key={st.key} value={st.key}>
+                      {st.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-white/75 text-xs">
+                {trackingStage === "teslim_edildi"
+                  ? "Teslim Tarihi (Opsiyonel)"
+                  : "Tahmini Teslim Tarihi (Opsiyonel)"}
+              </Label>
+              <div className="flex items-center gap-2">
+                <Input
+                  type="date"
+                  value={trackingDeliveryDate}
+                  onChange={(e) => setTrackingDeliveryDate(e.target.value)}
+                  className="bg-white/5 border-white/10 text-white rounded-xl h-10 flex-1"
+                />
+                {trackingDeliveryDate && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    title="Tarihi temizle"
+                    onClick={() => setTrackingDeliveryDate("")}
+                    className="h-10 w-10 shrink-0 text-white/50 hover:text-white hover:bg-white/10 rounded-xl"
+                  >
+                    <X className="w-4 h-4" />
+                  </Button>
+                )}
+              </div>
+              {trackingDeliveryDate && (
+                <p className="text-[11px] text-[#A67C52]">
+                  Portal görünümü:{" "}
+                  {trackingStage === "teslim_edildi" ? "Teslim Edildi:" : "Tahmini Teslim Tarihi:"}{" "}
+                  <strong>{formatTurkishDeliveryDate(trackingDeliveryDate)}</strong>
+                </p>
+              )}
+            </div>
+          </div>
+
+          <DialogFooter className="gap-2 sm:gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setTrackingModalSchool(null)}
+              className="border-white/10 bg-white/5 text-white hover:bg-white/10 hover:text-white rounded-xl cursor-pointer"
+            >
+              İptal
+            </Button>
+            <Button
+              type="button"
+              disabled={updateTrackingMutation.isPending}
+              onClick={() => {
+                if (!trackingModalSchool) return;
+                updateTrackingMutation.mutate({
+                  school: trackingModalSchool,
+                  stage: trackingStage,
+                  estimatedDeliveryDate: trackingDeliveryDate.trim() || null,
+                });
+              }}
+              className="bg-[#A67C52] hover:bg-[#A67C52]/90 text-white font-semibold rounded-xl cursor-pointer shadow-lg shadow-[#A67C52]/20"
+            >
+              {updateTrackingMutation.isPending && (
+                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+              )}
+              Kaydet
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Archive School Confirmation Modal */}
       <Dialog

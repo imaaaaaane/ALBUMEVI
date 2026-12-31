@@ -24,6 +24,9 @@ import { toast } from "sonner";
 import { useI18n } from "@/lib/i18n";
 import { LanguageSwitcher } from "@/components/language-switcher";
 import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/lib/auth-context";
+import { getSchoolProductionStage, getSchoolEstimatedDeliveryDate } from "@/lib/production-stage";
+import { SchoolOrderTracker } from "@/components/school-order-tracker";
 
 export const Route = createFileRoute("/school/$slug")({
   component: SchoolPortal,
@@ -52,7 +55,9 @@ const sizeFor = (price: number): SizeTag =>
 function SchoolPortal() {
   const { slug } = Route.useParams();
   const { t, dir } = useI18n();
+  const { role } = useAuth();
   const qc = useQueryClient();
+  const [adminBypassPassiveView, setAdminBypassPassiveView] = useState(false);
 
   const {
     data,
@@ -273,24 +278,21 @@ function SchoolPortal() {
     );
   }
 
-  if (
+  const isPassiveOrExpired =
     String(school?.status || "Aktif").toLowerCase() === "pasif" ||
     school?.is_active === false ||
-    isExpired
-  ) {
+    isExpired;
+
+  if (isPassiveOrExpired && (role !== "admin" || !adminBypassPassiveView)) {
     return (
-      <div className="min-h-screen bg-[#0C0A09] flex flex-col items-center justify-center p-6 font-sans text-white relative overflow-hidden">
-        <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-[#A67C52]/20 rounded-full blur-[100px] pointer-events-none" />
-        <div className="max-w-md w-full bg-[#131316] border border-white/10 rounded-3xl p-8 relative z-10 shadow-2xl flex flex-col items-center text-center">
-          <div className="w-20 h-20 bg-red-500/10 rounded-full flex items-center justify-center mb-6">
-            <Lock className="w-10 h-10 text-red-500" />
-          </div>
-          <h1 className="text-2xl font-bold mb-4">Portal Kapalı</h1>
-          <p className="text-white/70 mb-4 leading-relaxed">
-            Sipariş seçim süreci sona ermiştir. Lütfen Albümevi ile iletişime geçiniz.
-          </p>
-        </div>
-      </div>
+      <SchoolOrderTracker
+        schoolName={school?.name || ""}
+        city={school?.city || null}
+        stage={getSchoolProductionStage(school)}
+        estimatedDeliveryDate={getSchoolEstimatedDeliveryDate(school)}
+        isAdmin={role === "admin"}
+        onAdminEnterPortal={() => setAdminBypassPassiveView(true)}
+      />
     );
   }
 
@@ -329,6 +331,21 @@ function SchoolPortal() {
 
   return (
     <div dir={dir} className="albumevi-dark min-h-screen bg-background text-foreground">
+      {isPassiveOrExpired && role === "admin" && (
+        <div className="bg-red-500/90 backdrop-blur text-white text-center py-2 px-4 text-sm font-medium z-[100] relative flex flex-wrap items-center justify-center gap-3">
+          <span>Admin Görünümü: Bu portal şu anda dış kullanıcılara PASİF durumdadır.</span>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            onClick={() => setAdminBypassPassiveView(false)}
+            className="h-7 px-3 text-xs font-semibold bg-white/15 hover:bg-white/25 text-white border border-white/25 rounded-lg cursor-pointer"
+          >
+            <Truck className="w-3.5 h-3.5 mr-1.5" />
+            Takip Ekranını Önizle
+          </Button>
+        </div>
+      )}
       <header className="sticky top-0 z-30 border-b border-border bg-background/85 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
           <div className="flex items-center gap-2">

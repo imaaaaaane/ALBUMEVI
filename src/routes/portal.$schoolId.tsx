@@ -75,6 +75,13 @@ interface SelectionData {
 
 import { getR2FileUrl, getR2PublicUrl, r2Client, R2_BUCKET_NAME } from "../lib/r2";
 import { parsePackageNotes, parseSelectionTokens } from "@/lib/supabase-fetch-all";
+import {
+  type ProductionStageKey,
+  getSchoolProductionStage,
+  getSchoolEstimatedDeliveryDate,
+  stageKeyToLegacyLabel,
+} from "@/lib/production-stage";
+import { SchoolOrderTracker } from "@/components/school-order-tracker";
 
 function extractPlainStudentNote(rawNote: unknown): string {
   const { byPackage, plainNote } = parsePackageNotes(rawNote);
@@ -282,6 +289,10 @@ function SchoolPortal() {
   const [globalStatus, setGlobalStatus] = useState<string>("Bekliyor");
   const [schoolStatus, setSchoolStatus] = useState<string>("Aktif");
   const [isSchoolArchived, setIsSchoolArchived] = useState(false);
+  const [schoolCity, setSchoolCity] = useState<string | null>(null);
+  const [productionStage, setProductionStage] = useState<ProductionStageKey>("bekliyor");
+  const [estimatedDeliveryDate, setEstimatedDeliveryDate] = useState<string | null>(null);
+  const [adminBypassPassiveView, setAdminBypassPassiveView] = useState(false);
 
   // Auth State
   const [username, setUsername] = useState("");
@@ -431,13 +442,15 @@ function SchoolPortal() {
 
         setActualSchoolId(school.id);
         setSchoolName(school.name);
+        setSchoolCity(school.city || null);
         const archived = Boolean(
           school.is_archived === true || school.package_statuses?.is_archived === true,
         );
         setIsSchoolArchived(archived);
-        if (school.package_statuses?.global_status) {
-          setGlobalStatus(school.package_statuses.global_status);
-        }
+        const resolvedStage = getSchoolProductionStage(school);
+        setProductionStage(resolvedStage);
+        setEstimatedDeliveryDate(getSchoolEstimatedDeliveryDate(school));
+        setGlobalStatus(stageKeyToLegacyLabel(resolvedStage));
 
         const rawExpiresAt = school.package_statuses?.portal_expires_at || null;
         setPortalExpiresAt(rawExpiresAt);
@@ -951,27 +964,22 @@ function SchoolPortal() {
     );
   }
 
+  const isPassiveOrExpired = String(schoolStatus).toLowerCase() === "pasif" || isPortalTimeExpired;
+
   if (
     !isCheckingExpiration &&
-    (String(schoolStatus).toLowerCase() === "pasif" || isPortalTimeExpired) &&
-    role !== "admin"
+    isPassiveOrExpired &&
+    (role !== "admin" || !adminBypassPassiveView)
   ) {
     return (
-      <div className="min-h-screen bg-[#0C0A09] flex flex-col items-center justify-center p-6 font-sans text-white relative overflow-hidden">
-        {/* Background blobs for premium feel */}
-        <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-[#A67C52]/20 rounded-full blur-[100px] pointer-events-none" />
-        <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-black/50 rounded-full blur-[100px] pointer-events-none" />
-
-        <div className="max-w-md w-full bg-[#131316] border border-white/10 rounded-3xl p-8 relative z-10 shadow-2xl flex flex-col items-center text-center">
-          <div className="w-20 h-20 bg-red-500/10 rounded-full flex items-center justify-center mb-6">
-            <Lock className="w-10 h-10 text-red-500" />
-          </div>
-          <h1 className="text-2xl font-bold mb-4">Portal Kapalı</h1>
-          <p className="text-white/70 mb-4 leading-relaxed">
-            Sipariş seçim süreci sona ermiştir. Lütfen Albümevi ile iletişime geçiniz.
-          </p>
-        </div>
-      </div>
+      <SchoolOrderTracker
+        schoolName={schoolName}
+        city={schoolCity}
+        stage={productionStage}
+        estimatedDeliveryDate={estimatedDeliveryDate}
+        isAdmin={role === "admin"}
+        onAdminEnterPortal={() => setAdminBypassPassiveView(true)}
+      />
     );
   }
 
@@ -989,13 +997,24 @@ function SchoolPortal() {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-black via-[#1a1714] to-black text-white selection:bg-[#A67C52] selection:text-white font-sans overflow-x-hidden pb-32">
-      {(String(schoolStatus).toLowerCase() === "pasif" || isPortalTimeExpired) &&
-        role === "admin" && (
-          <div className="bg-red-500/90 backdrop-blur text-white text-center py-2 px-4 text-sm font-medium z-[100] relative flex items-center justify-center gap-2">
+      {isPassiveOrExpired && role === "admin" && (
+        <div className="bg-red-500/90 backdrop-blur text-white text-center py-2 px-4 text-sm font-medium z-[100] relative flex flex-wrap items-center justify-center gap-3">
+          <div className="flex items-center gap-2">
             <Info className="w-4 h-4" />
-            Admin Görünümü: Bu portal şu anda dış kullanıcılara PASİF durumdadır.
+            <span>Admin Görünümü: Bu portal şu anda dış kullanıcılara PASİF durumdadır.</span>
           </div>
-        )}
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            onClick={() => setAdminBypassPassiveView(false)}
+            className="h-7 px-3 text-xs font-semibold bg-white/15 hover:bg-white/25 text-white border border-white/25 rounded-lg cursor-pointer"
+          >
+            <Truck className="w-3.5 h-3.5 mr-1.5" />
+            Takip Ekranını Önizle
+          </Button>
+        </div>
+      )}
 
       {/* Remaining Time / Urgent Teacher Countdown Banner */}
       {step >= 2 && hasValidExpiration && remainingMs !== null && remainingMs > 0 && (
