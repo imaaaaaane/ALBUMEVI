@@ -2431,6 +2431,7 @@ function ManageSchools() {
         );
       });
       qc.invalidateQueries({ queryKey: ["schools"] });
+      qc.invalidateQueries({ queryKey: ["orders", "strict-package-v2"] });
       setArchiveConfirmSchool(null);
       toast.success(
         res.archived
@@ -2549,19 +2550,41 @@ function ManageSchools() {
     },
   });
 
+  const archivedSchoolIds = useMemo(() => {
+    const set = new Set<string>();
+    schools.forEach((s: any) => {
+      if (s?.id != null && isSchoolArchived(s)) {
+        set.add(String(s.id));
+      }
+    });
+    return set;
+  }, [schools]);
+
+  const activeSchoolsCount = useMemo(
+    () => schools.filter((s: any) => !isSchoolArchived(s)).length,
+    [schools],
+  );
+
+  const archivedSchoolsCount = useMemo(
+    () => schools.filter((s: any) => isSchoolArchived(s)).length,
+    [schools],
+  );
+
   const origin =
     typeof window !== "undefined"
       ? window.location.hostname === "localhost"
         ? "https://albumevi.com.tr"
         : window.location.origin
       : "https://albumevi.com.tr";
-  const activeOrders = orders.filter((o: any) => o.order_status !== "Completed").length;
+  const activeOrders = orders.filter(
+    (o: any) => o.order_status !== "Completed" && !archivedSchoolIds.has(String(o.school_id || "")),
+  ).length;
   const pendingInvoices = 0; // Removed finance dependency
 
   const stats = [
     {
       label: "Toplam Okul",
-      value: schools.length,
+      value: activeSchoolsCount,
       icon: SchoolIcon,
       hint: "Sistemdeki aktif okul sayısı",
     },
@@ -2712,6 +2735,10 @@ function ManageSchools() {
   const filteredRecentOrders = useMemo(() => {
     const q = recentSearch.trim().toLocaleLowerCase("tr");
     const filtered = hierarchicalOrders.filter((school: any) => {
+      const isArchived = archivedSchoolIds.has(String(school.school_id || ""));
+      if (schoolsArchiveTab === "archived" ? !isArchived : isArchived) {
+        return false;
+      }
       const nameMatch =
         !q ||
         String(school.school_name || "")
@@ -2730,12 +2757,23 @@ function ManageSchools() {
       (s: any) => String(s.school_name || ""),
       (s: any) => Number(s.total_orders) || 0,
     );
-  }, [hierarchicalOrders, recentSearch, recentCityFilter, recentSort]);
+  }, [
+    hierarchicalOrders,
+    archivedSchoolIds,
+    schoolsArchiveTab,
+    recentSearch,
+    recentCityFilter,
+    recentSort,
+  ]);
 
   const filteredPrintCodeSchools = useMemo(() => {
     const q = printSearch.trim().toLocaleLowerCase("tr");
     const allPrintSchools = Object.values(groupedBySchool) as any[];
     const filtered = allPrintSchools.filter((school: any) => {
+      const sid = String(school.school_id || school.packages?.[0]?.school_id || "");
+      if (archivedSchoolIds.has(sid)) {
+        return false;
+      }
       const nameMatch =
         !q ||
         String(school.school_name || "")
@@ -2754,17 +2792,7 @@ function ManageSchools() {
       (s: any) => String(s.school_name || ""),
       (s: any) => Number(s.total_orders) || 0,
     );
-  }, [groupedBySchool, printSearch, printCityFilter, printSort]);
-
-  const activeSchoolsCount = useMemo(
-    () => schools.filter((s: any) => !isSchoolArchived(s)).length,
-    [schools],
-  );
-
-  const archivedSchoolsCount = useMemo(
-    () => schools.filter((s: any) => isSchoolArchived(s)).length,
-    [schools],
-  );
+  }, [groupedBySchool, archivedSchoolIds, printSearch, printCityFilter, printSort]);
 
   const filteredAllSchools = useMemo(() => {
     const q = schoolsSearch.trim().toLocaleLowerCase("tr");
@@ -3035,12 +3063,30 @@ function ManageSchools() {
                 <Badge className="border-white/10 bg-black/40 text-white/70 hover:bg-black/40 text-xs">
                   {filteredRecentOrders.length} okul
                 </Badge>
+                {schoolsArchiveTab === "archived" && (
+                  <Badge className="border-amber-500/30 bg-amber-500/15 text-amber-300 hover:bg-amber-500/20 text-[11px]">
+                    Arşivlenenler
+                  </Badge>
+                )}
               </div>
-              <p className="text-xs text-white/50">Son gelen paket siparişleri.</p>
+              <p className="text-xs text-white/50">
+                {schoolsArchiveTab === "archived"
+                  ? "Arşivlenmiş okullara ait sipariş kayıtları."
+                  : "Son gelen paket siparişleri."}
+              </p>
             </div>
             <div className="flex items-center gap-3">
               <Badge className="border-transparent bg-[#A67C52]/20 text-[#A67C52] hover:bg-[#A67C52]/30 px-3 py-1">
-                {orders.filter((o: any) => o.order_status === "Hazırlanıyor").length} Hazırlanıyor
+                {
+                  orders.filter((o: any) => {
+                    const isArch = archivedSchoolIds.has(String(o.school_id || ""));
+                    return (
+                      o.order_status === "Hazırlanıyor" &&
+                      (schoolsArchiveTab === "archived" ? isArch : !isArch)
+                    );
+                  }).length
+                }{" "}
+                Hazırlanıyor
               </Badge>
               <button
                 type="button"
@@ -3079,7 +3125,9 @@ function ManageSchools() {
               <div className="text-center text-white/40 py-8">Sipariş bulunamadı.</div>
             ) : filteredRecentOrders.length === 0 ? (
               <div className="text-center text-white/40 py-8">
-                Filtrelere uygun okul siparişi bulunamadı.
+                {schoolsArchiveTab === "archived"
+                  ? "Arşivlenmiş okullara ait sipariş bulunamadı."
+                  : "Filtrelere uygun okul siparişi bulunamadı."}
               </div>
             ) : (
               <Accordion type="multiple" className="space-y-4">
